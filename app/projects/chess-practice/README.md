@@ -1,6 +1,16 @@
-# Chess Practice
+# Chess
 
-Public route: `/projects/chess-practice/`, linked from the homepage Space section.
+Public hub: `/projects/chess-practice/`, linked as Chess from the homepage Space section. The hub separates Puzzles (`/puzzles/`), Play a friend (`/rooms/`), and Openings (`/openings/`). All three routes live under `/projects/chess-practice/`. The existing account confirmation callback stays at the hub; puzzle storage keys, bank indexes, ratings, collections, and shared room URLs remain compatible.
+
+## Opening lessons
+
+`/projects/chess-practice/openings/` offers six openings for White and six for Black, with two annotated teaching lines each. White covers the Italian, Ruy Lopez, Scotch, Queen’s Gambit, London, and English. Black covers the Sicilian, Caro–Kann, French, Scandinavian, Queen’s Gambit Declined, and King’s Indian. Names and reference sequences were cross-checked against the [Lichess CC0 opening dataset](https://github.com/lichess-org/chess-openings); explanatory lesson copy is original. These are selected teaching lines, not an exhaustive repertoire or engine evaluations.
+
+Learn steps forward/backward through every move with an explanation and a plan/typical mistake dialog. Practise presents the board from the student’s side and automatically plays the opposing moves. Black starts after White’s first move. Legal alternatives return to the chosen teaching line and are described as alternatives; illegal moves are ignored. Hints explain and highlight the expected move. A clean run requires the entire line without hints or legal corrections. Three distinct clean runs mark a line Well rehearsed; guided viewing and assisted runs show Learning. Review selects a studied line for the chosen color, prioritizing fewer clean runs and then the oldest practice date. Opening practice never changes puzzle Elo.
+
+The lesson workspace reuses the animated board, 650 ms movement, reduced-motion support, and abortable sequencing. Input remains locked through the student and opponent animations. Mode, line, account, and page changes cancel pending playback. Lesson URLs include `?line=…&mode=learn` or `practice`; native history changes restore the selected lesson. The board, feedback, and next/repeat actions share a fixed phone viewport; extra notes open in a dialog.
+
+Opening progress uses isolated guest/user caches and the separate `user_metadata.chess_openings_v1` key. It stores monotonic study/practice flags, the latest study/practice timestamps, and up to three distinct clean-run IDs per known line. This bounded representation makes retries and explicit guest imports idempotent, including delayed older events; the full curriculum stays under 8 KB. Auth metadata updates send only this key and preserve puzzle/account metadata. Pending account events rebase onto the latest remote state, retry after reconnect/visibility/15 seconds, and use Web Locks for same-browser serialization. Guest progress imports only on an explicit action. Like puzzle metadata, cross-device concurrent saves are best-effort; sequential sessions load the latest account state. No new Supabase tables, services, or credentials are required.
 
 ## Puzzles and rating
 
@@ -30,7 +40,7 @@ Save below the board adds or removes the current puzzle from a personal collecti
 
 ## Two-player chess rooms
 
-`/projects/chess-practice/rooms/` is reached through **Play a friend** in the puzzle navigation. Create a room, share its six-character code/link, choose opposite colors, and confirm the setup from both seats. Either player can choose their own color; the other seat gets the opposite. Only the host edits handicaps. Any color, participant, or handicap change clears both ready confirmations. Ready actions include the setup revision so simultaneous confirmations are safe while stale setup approvals are rejected.
+`/projects/chess-practice/rooms/` is reached through **Play a friend** in the Chess hub or puzzle navigation. Create a room, share its six-character code/link, choose opposite colors, and confirm the setup from both seats. Either player can choose their own color; the other seat gets the opposite. Only the host edits handicaps. Any color, participant, or handicap change clears both ready confirmations. Ready actions include the setup revision so simultaneous confirmations are safe while stale setup approvals are rejected.
 
 Handicaps remove any starting pieces except kings, with common presets for either army. The preview matches the server-generated starting FEN; missing rooks lose their castling rights. Both sides must approve that exact setup before playing. Games are untimed and never affect puzzle ratings. `chess.js` validates all moves server-side, including checks, castling, en passant, promotions, checkmate and draws. Repetition uses the complete move history.
 
@@ -61,4 +71,6 @@ Device caches and pending attempts are keyed by user ID, with a separate guest c
 
 ## Verification
 
-`npm test` includes all-bank solution playback, alternate mates, promotions, invalid moves, rating direction, repeat deduplication, review behavior, storage validation, compact profiles, and difficulty selection. Use `npm run typecheck` and targeted ESLint. Run `node node_modules/next/dist/bin/next build` to verify the static export without overwriting unrelated generated branch-hosting files. The existing GitHub Pages workflow publishes `out/` after a push to main.
+`npm test` includes all-bank solution playback, alternate mates, promotions, invalid moves, rating direction, repeat deduplication, review behavior, storage validation, compact profiles, and difficulty selection. `tests/chessOpenings.test.ts` validates every annotated line, both student colors, castling, legal alternatives, progress sanitization, retry/import idempotence, and bounded cloud storage. Use `npm run typecheck` and targeted ESLint. Run `node node_modules/next/dist/bin/next build` to verify the static export without overwriting unrelated generated branch-hosting files. The existing GitHub Pages workflow publishes `out/` after a push to main.
+
+Opening browser QA completed all 24 lines through the UI, guided replay in both directions, assisted/clean repetitions, persisted guest progress, color/search controls, phone/landscape lesson bounds, and existing puzzle/room entry routes. A separate mocked Supabase Auth contract check exercised account login/logout, explicit guest import, account isolation, preserved puzzle metadata, failed-save retries, normal slow animations, and cancellation during a line change. Mocked account checks do not verify live mailbox delivery or actual multi-device account sessions.

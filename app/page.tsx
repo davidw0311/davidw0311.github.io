@@ -78,7 +78,7 @@ export default function Home() {
               </Link>
               <Link href="/projects/chess-practice/">
                 <Horse size={34} weight="thin" />
-                <span>Chess Practice</span>
+                <span>Chess</span>
               </Link>
               <Link href="/projects/blackjack-trainer/">
                 <CardsThree size={34} weight="thin" />

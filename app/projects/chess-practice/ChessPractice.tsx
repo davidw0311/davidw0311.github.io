@@ -242,10 +242,10 @@ export default function ChessPractice() {
   const ratingChange = round ? progress.rating - round.startingRating : 0;
   return <main className={styles.app} data-view={tab}>
     <a className="skip-link" href="#puzzle-board">Skip to chessboard</a>
-    <h1 className={styles.srOnly}>Chess Practice</h1>
+    <h1 className={styles.srOnly}>Chess Puzzles</h1>
     <header className={styles.header}>
-      <Link href="/#space" className={styles.back}><ArrowLeft size={19} /><span>Space</span></Link>
-      <Link href="/projects/chess-practice/" className={styles.brand}><Image src={`${pieceRoot}/wN.svg`} width={29} height={29} alt="" /><span>Chess<span className={styles.brandLight}> Practice</span></span></Link>
+      <Link href="/projects/chess-practice/" className={styles.back} aria-label="Back to Chess"><ArrowLeft size={19} /><span>Chess</span></Link>
+      <Link href="/projects/chess-practice/" className={styles.brand}><Image src={`${pieceRoot}/wN.svg`} width={29} height={29} alt="" /><span>Chess<span className={styles.brandLight}> Puzzles</span></span></Link>
       <div className={styles.account}>
         {user ? <button className={styles.iconButton} disabled={isAnimating} onClick={() => void signOut()} aria-label="Log out"><SignOut size={20} /></button> : <button className={styles.login} onClick={() => setAuthOpen(true)}><UserCircle size={19} /><span>Log in</span></button>}
         <button className={styles.iconButton} aria-label="Practice settings" disabled={isAnimating} onClick={() => setSettingsOpen(true)}><GearSix size={21} /></button>
