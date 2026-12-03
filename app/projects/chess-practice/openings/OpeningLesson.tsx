@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type Square } from 'chess.js';
 import { useReducedMotion } from 'motion/react';
 import { ArrowLeft, ArrowRight, BookOpen, CheckCircle, Lightbulb, Repeat, ArrowsClockwise, CaretLeft, CaretRight } from '@phosphor-icons/react';
-import type { Opening, OpeningLine } from '@/data/chessOpenings';
+import { openingLessons, type Opening, type OpeningLine } from '@/data/chessOpenings';
 import { attemptOpeningMove, openingFrames, openingMoveLabel } from '@/lib/chessOpenings';
 import { SLOW_MOVE_MS, REPLY_PAUSE_MS, waitForMove } from '@/lib/chessMotion';
 import type { OpeningEvent, OpeningLineProgress } from '@/lib/chessOpeningProgress';
@@ -83,14 +83,17 @@ export default function OpeningLesson({ opening, line, mode, progress, onMode, o
     update({ hint: next.uci, hints: session.hints + 1, message: `${openingMoveLabel(session.cursor + 1, next.san)}: ${next.note}` });
   }
   const frame = frames[session.cursor], last = session.cursor === frames.length - 1;
-  const nextLine = opening.lines[(opening.lines.findIndex(item => item.id === line.id) + 1) % opening.lines.length];
+  const lessons = openingLessons(opening);
+  const nextLine = lessons[(lessons.findIndex(item => item.id === line.id) + 1) % lessons.length];
+  const parent = opening.lines.find(item => item.variations?.some(variation => variation.id === line.id));
+  const branchContext = line.branchAfter ? `After ${openingMoveLabel(line.branchAfter, frames[line.branchAfter].san)}` : '';
   const cleanRuns = progress?.cleanRuns.length || 0;
   const ownMoves = frames.slice(1).filter(item => item.color === opening.color).length;
   const played = frames.slice(1, session.cursor + 1).filter(item => item.color === opening.color).length;
   return <main className={`${board.app} ${styles.lesson}`}>
     <header className={styles.lessonHeader}><button onClick={onBack} className={styles.back} aria-label="Back to openings"><ArrowLeft size={19} /><span>Openings</span></button><div><h1>{opening.name}</h1><span>Playing {opening.color === 'w' ? 'White' : 'Black'}</span></div><button className={styles.iconButton} onClick={() => setIdeasOpen(true)} aria-label="Opening ideas"><BookOpen size={21} /></button></header>
     <div className={styles.lessonShell}>
-      <div className={styles.toolbar}><div className={styles.modeTabs} role="group" aria-label="Lesson mode"><button aria-pressed={mode === 'learn'} onClick={() => onMode('learn')}>Learn</button><button aria-pressed={mode === 'practice'} onClick={() => onMode('practice')}>Practise</button></div><label className={styles.variation}><span className={board.srOnly}>Opening line</span><select value={line.id} onChange={event => onLine(event.target.value)}>{opening.lines.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label></div>
+      <div className={styles.toolbar}><div className={styles.modeTabs} role="group" aria-label="Lesson mode"><button aria-pressed={mode === 'learn'} onClick={() => onMode('learn')}>Learn</button><button aria-pressed={mode === 'practice'} onClick={() => onMode('practice')}>Practise</button></div><label className={styles.variation}><span className={board.srOnly}>Opening line</span><select value={line.id} onChange={event => onLine(event.target.value)}>{opening.lines.map(item => <optgroup key={item.id} label={item.title}><option value={item.id}>{item.title} (original)</option>{item.variations?.map(variation => <option key={variation.id} value={variation.id}>{variation.title}</option>)}</optgroup>)}</select></label></div>
       <div className={styles.workspace}>
         <section className={board.boardSection} aria-label="Opening board"><div className={board.boardGroup}>
           <div className={board.boardCaption}><span className={board.turn}><span className={opening.color === 'w' ? board.whiteDisc : board.blackDisc} />{mode === 'learn' ? 'Follow the moves' : session.complete ? 'Line complete' : busy ? 'Playing the line…' : `${opening.color === 'w' ? 'White' : 'Black'} to play`}</span><span>{mode === 'learn' ? `${session.cursor} / ${frames.length - 1}` : `${played} / ${ownMoves} moves`}</span></div>
@@ -104,10 +107,10 @@ export default function OpeningLesson({ opening, line, mode, progress, onMode, o
             <div className={styles.lessonTrack}><span style={{ width: `${session.cursor / (frames.length - 1) * 100}%` }} /></div>
             <div className={styles.lessonActions}>{mode === 'learn' ? <><button className={styles.secondary} aria-label="Previous move" disabled={!session.cursor || busy} onClick={() => void step(-1)}><CaretLeft size={20} /></button>{last ? <button className={styles.primary} onClick={() => onMode('practice')}>Practise this line<ArrowRight size={17} /></button> : <button className={styles.primary} disabled={busy} onClick={() => void step(1)}>Next move<CaretRight size={18} /></button>}</> : session.complete ? <><button className={styles.secondary} onClick={onRepeat}><Repeat size={16} />Repeat</button><button className={styles.primary} onClick={() => onLine(nextLine.id)}>Next line<ArrowRight size={17} /></button></> : <><button className={styles.secondary} disabled={busy} onClick={hint}><Lightbulb size={17} />Hint</button><button className={styles.secondary} disabled={busy} onClick={onRepeat}><Repeat size={16} />Restart</button></>}</div>
           </section>
-          <section className={styles.desktopIdeas}><span className={styles.eyebrow}>The plan</span><h3>{line.title}</h3><ul>{opening.ideas.map(idea => <li key={idea}>{idea}</li>)}</ul><p><strong>Watch out</strong>{opening.watchOut}</p><button onClick={() => setIdeasOpen(true)}>Read the opening notes<ArrowRight size={15} /></button><div className={styles.cleanGoal}><span>{cleanRuns} of 3 clean runs</span><div>{[0, 1, 2].map(index => <i key={index} data-done={index < cleanRuns} />)}</div></div></section>
+          <section className={styles.desktopIdeas}><span className={styles.eyebrow}>The plan</span><h3>{line.title}</h3>{branchContext && <p className={styles.branchContext}>{branchContext}</p>}<ul>{opening.ideas.map(idea => <li key={idea}>{idea}</li>)}</ul><p><strong>Watch out</strong>{opening.watchOut}</p><button onClick={() => setIdeasOpen(true)}>Read the opening notes<ArrowRight size={15} /></button><div className={styles.cleanGoal}><span>{cleanRuns} of 3 clean runs</span><div>{[0, 1, 2].map(index => <i key={index} data-done={index < cleanRuns} />)}</div></div></section>
         </aside>
       </div>
     </div>
-    {ideasOpen && <RoomDialog title={opening.name} onClose={() => setIdeasOpen(false)}><div className={styles.notes}><p>{opening.description}</p><h3>What you’re aiming for</h3><ul>{opening.ideas.map(idea => <li key={idea}>{idea}</li>)}</ul><h3>Watch out</h3><p>{opening.watchOut}</p><h3>After this line</h3><p>{line.takeaway}</p><p className={styles.teachingNote}>These are short teaching lines. Other legal moves can also be good. Practise one plan at a time; your puzzle rating is separate.</p></div></RoomDialog>}
+    {ideasOpen && <RoomDialog title={opening.name} onClose={() => setIdeasOpen(false)}><div className={styles.notes}><h3>{line.title}</h3>{parent && <p>A variation of “{parent.title}”. {branchContext}, the moves follow a different plan.</p>}<p>{opening.description}</p><h3>What you’re aiming for</h3><ul>{opening.ideas.map(idea => <li key={idea}>{idea}</li>)}</ul><h3>Watch out</h3><p>{opening.watchOut}</p><h3>After this line</h3><p>{line.takeaway}</p><p className={styles.teachingNote}>These are short teaching lines. Other legal moves can also be good. Practise one plan at a time; your puzzle rating is separate.</p></div></RoomDialog>}
   </main>;
 }

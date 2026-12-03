@@ -1,11 +1,22 @@
+import { openingVariationPlans } from './chessOpeningVariations.ts';
+
 export type OpeningMove = { san: string; note: string };
-export type OpeningLine = { id: string; title: string; moves: OpeningMove[]; takeaway: string };
+export type OpeningLine = {
+  id: string; title: string; moves: OpeningMove[]; takeaway: string;
+  variations?: OpeningLine[]; branchAfter?: number;
+};
 export type Opening = {
   id: string; name: string; color: 'w' | 'b'; level: 'First steps' | 'Build on the basics';
   starts: string; description: string; ideas: string[]; watchOut: string; lines: OpeningLine[];
 };
 function line(id: string, title: string, moves: [string, string][], takeaway: string): OpeningLine {
-  return { id, title, moves: moves.map(([san, note]) => ({ san, note })), takeaway };
+  const annotated = moves.map(([san, note]) => ({ san, note }));
+  const variations = (openingVariationPlans[id] || []).map(plan => ({
+    id: plan.id, title: plan.title, branchAfter: plan.afterPly,
+    moves: [...annotated.slice(0, plan.afterPly), ...plan.moves.map(([san, note]) => ({ san, note }))],
+    takeaway: plan.takeaway,
+  }));
+  return { id, title, moves: annotated, takeaway, variations };
 }
 
 // Opening names and defining sequences cross-checked against lichess-org/chess-openings (CC0).
@@ -350,5 +361,6 @@ export const openings: Opening[] = [
   },
 ];
 
-export const openingLines = openings.flatMap(opening => opening.lines.map(line => ({ opening, line })));
+export function openingLessons(opening: Opening) { return opening.lines.flatMap(line => [line, ...(line.variations || [])]); }
+export const openingLines = openings.flatMap(opening => openingLessons(opening).map(line => ({ opening, line })));
 export function findOpeningLine(id: string) { return openingLines.find(entry => entry.line.id === id); }

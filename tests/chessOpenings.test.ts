@@ -1,20 +1,45 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
-import { openingLines, openings } from '../data/chessOpenings.ts';
+import { findOpeningLine, openingLessons, openingLines, openings } from '../data/chessOpenings.ts';
+import { openingVariationPlans } from '../data/chessOpeningVariations.ts';
 import { attemptOpeningMove, openingFrames, openingMoveLabel } from '../lib/chessOpenings.ts';
 import { initialOpeningProgress, openingProgressEvents, openingStatus, readOpeningProgress, recordOpeningEvent, validOpeningEvent, type OpeningEvent } from '../lib/chessOpeningProgress.ts';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
-test('the opening curriculum has six choices per color and two distinct lines each', () => {
-  assert.equal(openings.length, 12); assert.equal(openingLines.length, 24);
+test('the opening curriculum has two families per opening with three variations each', () => {
+  assert.equal(openings.length, 12); assert.equal(openingLines.length, 72);
   assert.equal(new Set(openings.map(o => o.id)).size, openings.length);
   assert.equal(new Set(openingLines.map(({ line }) => line.id)).size, openingLines.length);
   for (const color of ['w', 'b']) assert.equal(openings.filter(o => o.color === color).length, 6);
   for (const opening of openings) {
     assert.equal(opening.lines.length, 2); assert.ok(opening.ideas.length >= 3 && opening.watchOut.length > 30);
+    assert.equal(openingLessons(opening).length, 6);
+    assert.equal(new Set(openingLessons(opening).map(line => line.moves.map(move => move.san).join(' '))).size, 6);
     assert.notEqual(opening.lines[0].moves.map(m => m.san).join(), opening.lines[1].moves.map(m => m.san).join());
+    for (const line of opening.lines) {
+      assert.equal(line.variations?.length, 2);
+      for (const variation of line.variations || []) {
+        const after = variation.branchAfter!;
+        assert.ok(after > 0 && after <= line.moves.length, variation.id);
+        assert.deepEqual(variation.moves.slice(0, after), line.moves.slice(0, after), variation.id);
+        assert.ok(variation.moves.length - after >= 5, variation.id);
+        assert.equal(variation.variations, undefined);
+        assert.equal(findOpeningLine(variation.id)?.opening.id, opening.id);
+      }
+    }
   }
+  assert.deepEqual(Object.keys(openingVariationPlans).sort(), openings.flatMap(opening => opening.lines.map(line => line.id)).sort());
+});
+test('all released parent lesson IDs and moves stay compatible with saved progress', () => {
+  const legacy = openings.flatMap(opening => opening.lines.map(line => [line.id, line.moves.map(move => move.san)]));
+  assert.equal(createHash('sha256').update(JSON.stringify(legacy)).digest('hex'), 'b3bef36220c2e9d8c51a59e517ca102a8492f54b0f972eee691b5492c21e989c');
+  let previous = initialOpeningProgress();
+  for (const opening of openings) for (const line of opening.lines) previous = recordOpeningEvent(previous, { id: randomUUID(), lineId: line.id, kind: 'clean', at: '2026-12-01T00:00:00.000Z' });
+  const restored = readOpeningProgress(JSON.parse(JSON.stringify(previous)));
+  assert.deepEqual(restored, previous);
+  assert.equal(Object.keys(restored.lines).length, 24);
+  for (const { line } of openingLines.filter(entry => entry.line.branchAfter)) assert.equal(restored.lines[line.id], undefined);
 });
 test('every teaching line is legal, fully annotated, and has moves for the chosen side', () => {
   for (const { opening, line } of openingLines) {
@@ -29,6 +54,8 @@ test('every teaching line is legal, fully annotated, and has moves for the chose
       assert.equal(result.fen, frames[cursor + 1].fen);
       assert.ok(frames[cursor + 1].note.trim(), `${line.id}: ${frames[cursor + 1].san}`);
       assert.equal(new Chess(frames[cursor].fen).turn(), frames[cursor + 1].color);
+      const strict = new Chess(frames[cursor].fen).move(line.moves[cursor].san, { strict: true });
+      assert.equal(strict.san, line.moves[cursor].san, `${line.id}: canonical SAN includes checks and disambiguation`);
     }
     assert.ok(!new Chess(frames.at(-1)!.fen).isGameOver(), line.id);
   }
@@ -93,5 +120,5 @@ test('guest imports merge learning without replacing existing account lines', ()
 test('the full opening progress profile has a fixed compact upper bound', () => {
   let p = initialOpeningProgress();
   for (const { line } of openingLines) for (let i = 0; i < 5; i++) p = recordOpeningEvent(p, { ...event(), lineId: line.id });
-  assert.equal(Object.keys(p.lines).length, 24); assert.ok(JSON.stringify(p).length < 8000);
+  assert.equal(Object.keys(p.lines).length, 72); assert.ok(JSON.stringify(p).length < 24000);
 });
