@@ -13,13 +13,14 @@ import PracticeDialog from './PracticeDialog';
 import { REPLY_PAUSE_MS, SLOW_MOVE_MS, waitForMove } from '@/lib/chessMotion';
 import { analysisMessage, createAnalysis, moveAnalysis, stepAnalysis, type AnalysisLine } from '@/lib/chessAnalysis';
 import { collectionIndexes } from '@/lib/chessCollection';
+import { checkpointForPuzzle, restorePuzzleCheckpoint } from '@/lib/chessPuzzleResume';
 import SavedPuzzles from './SavedPuzzles';
 import styles from './chess.module.css';
 
 const assetRoot = '/assets/chess/puzzles';
-type Round = { puzzle: Puzzle; fen: string; cursor: number; color: 'w' | 'b'; status: 'playing' | 'solved' | 'revealed'; message: string; failed: boolean; review: boolean; san: string[]; hint: string; frame: number; lastMove?: string; startingRating: number; analysis?: AnalysisLine };
+type Round = { puzzle: Puzzle; fen: string; cursor: number; color: 'w' | 'b'; status: 'playing' | 'solved' | 'revealed'; message: string; failed: boolean; review: boolean; temporaryReview: boolean; san: string[]; hint: string; frame: number; lastMove?: string; startingRating: number; analysis?: AnalysisLine };
 export default function ChessPractice() {
-  const { progress, collection, savePuzzle, user, ready, syncStatus, record, retrySync, guestAvailable, importGuest } = useChessProgress();
+  const { progress, collection, savePuzzle, user, ready, syncStatus, record, retrySync, guestAvailable, importGuest, getPuzzleBookmark, rememberPuzzle } = useChessProgress();
   const savedIndexes = useMemo(() => collectionIndexes(collection), [collection]);
   const [manifest, setManifest] = useState<PuzzleManifest | null>(null);
   const [round, setRound] = useState<Round | null>(null);
@@ -53,6 +54,7 @@ export default function ChessPractice() {
   useEffect(() => { currentProgress.current = progress; }, [progress]);
   const level = skillLevel(progress.rating);
   function updateRound(next: Round) { roundRef.current = next; setRound(next); }
+  function rememberRound(next: Round) { if (!next.temporaryReview) rememberPuzzle(checkpointForPuzzle(next)); }
   const loadBucket = useCallback((bucket: { rating: number; offset: number }) => {
     let promise = cache.current.get(bucket.rating);
     if (!promise) {
@@ -72,32 +74,38 @@ export default function ChessPractice() {
     const serial = ++request.current; setLoading(true); setError(''); setSelected(null); setPromotion(null);
     try {
       const p = currentProgress.current;
+      const pendingPuzzle = getPuzzleBookmark().puzzle;
+      const checkpoint = pendingPuzzle && (reviewIndex === undefined || reviewIndex === pendingPuzzle.index) ? pendingPuzzle : null;
+      const wantedIndex = reviewIndex ?? checkpoint?.index;
       const target = targetRating(p, mode);
       let chosen: Puzzle | undefined;
       const buckets = [...manifest.buckets].sort((a, b) => Math.abs(a.rating - target) - Math.abs(b.rating - target));
       function unused(rows: Puzzle[]) { return rows.filter(row => !hasSeen(p, row.index) && !visited.current.has(row.index)); }
-      if (reviewIndex !== undefined) {
-        const bucket = manifest.buckets.find(b => reviewIndex >= b.offset && reviewIndex < b.offset + b.count);
-        if (bucket) chosen = (await loadBucket(bucket)).find(row => row.index === reviewIndex);
+      if (wantedIndex !== undefined) {
+        const bucket = manifest.buckets.find(b => wantedIndex >= b.offset && wantedIndex < b.offset + b.count);
+        if (bucket) chosen = (await loadBucket(bucket)).find(row => row.index === wantedIndex);
       } else {
         for (const bucket of buckets) {
           const candidates = unused(await loadBucket(bucket));
-          // eslint-disable-next-line react-hooks/purity -- This callback runs only on puzzle requests, never during render.
           if (candidates.length) { chosen = candidates[Math.floor(Math.random() * candidates.length)]; break; }
         }
         // The whole bank remains playable after completion; repeats are clearly marked as review.
-        // eslint-disable-next-line react-hooks/purity -- Event-only fallback after the bank is completed.
         if (!chosen && buckets[0]) { const rows = await loadBucket(buckets[0]); chosen = rows[Math.floor(Math.random() * rows.length)]; }
       }
       if (serial !== request.current) return;
-      if (!chosen) throw new Error('That puzzle is unavailable. Try another puzzle.');
+      if (!chosen) throw new Error(checkpoint ? 'Your unfinished puzzle is unavailable. Retry loading it, or skip it to continue.' : 'That puzzle is unavailable. Try another puzzle.');
+      const restored = checkpoint ? restorePuzzleCheckpoint(chosen, checkpoint) : null;
+      if (checkpoint && !restored) throw new Error('Your saved puzzle position could not be restored. Retry, or skip it to continue.');
       visited.current.add(chosen.index);
       const start = startPuzzle(chosen);
-      const next: Round = { puzzle: chosen, ...start, status: 'playing', message: '', failed: false, review: hasSeen(p, chosen.index), san: [], hint: '', frame: 0, startingRating: p.rating };
+      const temporaryReview = reviewIndex !== undefined && pendingPuzzle !== null && reviewIndex !== pendingPuzzle.index;
+      const next: Round = { puzzle: chosen, ...start, status: 'playing', message: temporaryReview ? 'Your unfinished puzzle is waiting. You can resume it below the board.' : '', failed: false, review: hasSeen(p, chosen.index), temporaryReview, san: [], hint: '', frame: 0, startingRating: p.rating,
+        ...(restored ? { ...restored, message: restored.status === 'revealed' ? 'Your solution review is saved. Explore it or skip to the next puzzle.' : 'Your unfinished puzzle is ready. Continue where you left off.' } : {}) };
+      if (!temporaryReview && !restored) rememberPuzzle(checkpointForPuzzle(next));
       roundRef.current = next; setRound(next); setFlipped(false);
     } catch (e) { if (serial === request.current) setError(e instanceof Error ? e.message : 'Could not load a puzzle. Please retry.'); }
     finally { if (serial === request.current) setLoading(false); }
-  }, [manifest, loadBucket]);
+  }, [manifest, loadBucket, getPuzzleBookmark, rememberPuzzle]);
   const fetchManifest = useCallback(async () => {
     setError(''); setLoading(true);
     try {
@@ -108,7 +116,7 @@ export default function ChessPractice() {
   }, []);
   useEffect(() => { const timer = setTimeout(() => { void fetchManifest(); }, 0); return () => clearTimeout(timer); }, [fetchManifest]);
   useEffect(() => {
-    const timer = setTimeout(() => { if (ready && manifest) { visited.current.clear(); void nextPuzzle(); } }, 0);
+    const timer = setTimeout(() => { if (ready && manifest) { visited.current.clear(); roundRef.current = null; setRound(null); void nextPuzzle(); } }, 0);
     const counter = request;
     return () => { clearTimeout(timer); counter.current++; animation.current?.abort(); animation.current = null; animationBusy.current = false; };
   }, [ready, user?.id, manifest, nextPuzzle]);
@@ -137,14 +145,23 @@ export default function ChessPractice() {
     const controller = new AbortController(); animation.current = controller; animationBusy.current = true;
     const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : moveDuration;
     const hasReply = result.status !== 'incorrect' && result.cursor > r.cursor + 1;
+    const solved = result.status === 'solved';
+    const stable: Round = result.status === 'incorrect' ? { ...r, failed: true, hint: '', message: 'Not quite. The board is restored. Try another move.' }
+      : { ...r, fen: result.fen, cursor: result.cursor, san: [...r.san, ...result.san], hint: '', lastMove: hasReply ? r.puzzle.moves[r.cursor + 1] : uci,
+        status: solved ? 'solved' : 'playing', frame: solved ? solutionFrames(r.puzzle).length - 1 : 0,
+        message: solved ? (r.failed ? 'You found the line. Keep that pattern in mind.' : r.review ? 'Review complete. No rating change.' : 'Nicely calculated. You solved the full line.') : 'Good move. Find the continuation.' };
+    // Save the logical result before animation starts. Leaving during a piece
+    // movement must not lose the move, its reply, a mistake, or a completed solve.
+    if (result.status === 'incorrect') finish(false, r);
+    else if (solved) finish(!r.failed, r);
+    rememberRound(stable);
     setPhase('player');
     game.move(uci);
     updateRound({ ...r, fen: game.fen(), hint: '', lastMove: uci });
     try {
       if (!await waitForMove(duration + (hasReply && duration ? REPLY_PAUSE_MS : 0), controller.signal)) return;
       if (result.status === 'incorrect') {
-        finish(false, r); setPhase('return');
-        updateRound({ ...r, failed: true, message: 'Not quite. The board is restored. Try another move.' });
+        setPhase('return'); updateRound(stable);
         await waitForMove(duration, controller.signal);
         return;
       }
@@ -153,12 +170,7 @@ export default function ChessPractice() {
         updateRound({ ...r, fen: result.fen, hint: '', lastMove: r.puzzle.moves[r.cursor + 1] });
         if (!await waitForMove(duration, controller.signal)) return;
       }
-      const solved = result.status === 'solved';
-      if (solved) finish(!r.failed, r);
-      updateRound({ ...r, fen: result.fen, cursor: result.cursor, san: [...r.san, ...result.san], hint: '',
-        lastMove: hasReply ? r.puzzle.moves[r.cursor + 1] : uci,
-        status: solved ? 'solved' : 'playing', frame: solved ? solutionFrames(r.puzzle).length - 1 : 0,
-        message: solved ? (r.failed ? 'You found the line. Keep that pattern in mind.' : r.review ? 'Review complete. No rating change.' : 'Nicely calculated. You solved the full line.') : 'Good move. Find the continuation.' });
+      updateRound(stable);
     } finally {
       if (animation.current === controller) { animation.current = null; animationBusy.current = false; setPhase('idle'); }
     }
@@ -173,6 +185,7 @@ export default function ChessPractice() {
   async function animatePosition(next: Round) {
     const controller = new AbortController(); animation.current = controller; animationBusy.current = true;
     setSelected(null); setPromotion(null); setPhase('player'); updateRound(next);
+    if (!next.analysis) rememberRound(next);
     const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : moveDuration;
     try { await waitForMove(duration, controller.signal); }
     finally { if (animation.current === controller) { animation.current = null; animationBusy.current = false; setPhase('idle'); } }
@@ -200,23 +213,33 @@ export default function ChessPractice() {
     const r = roundRef.current; if (!r || r.status !== 'playing' || animationBusy.current || loading || !ready) return;
     finish(false, r);
     const move = r.puzzle.moves[r.cursor]; const piece = new Chess(r.fen).get(move.slice(0, 2) as Square);
-    updateRound({ ...r, failed: true, hint: r.hint ? move : move.slice(0, 2), message: r.hint ? `Try ${move.slice(0, 2)} to ${move.slice(2, 4)}${move[4] ? `, promoting to ${pieceNames[move[4]]}` : ''}.` : `Look at your ${pieceNames[piece?.type || 'p']} on ${move.slice(0, 2)}. Hints make this attempt practice.` });
+    const next = { ...r, failed: true, hint: r.hint ? move : move.slice(0, 2), message: r.hint ? `Try ${move.slice(0, 2)} to ${move.slice(2, 4)}${move[4] ? `, promoting to ${pieceNames[move[4]]}` : ''}.` : `Look at your ${pieceNames[piece?.type || 'p']} on ${move.slice(0, 2)}. Hints make this attempt practice.` };
+    rememberRound(next); updateRound(next);
   }
   function reveal() {
     const r = roundRef.current; if (!r || r.status !== 'playing' || animationBusy.current || loading || !ready) return;
     finish(false, r); setSelected(null); setPromotion(null);
-    updateRound({ ...r, failed: true, status: 'revealed', frame: 0, hint: '', message: 'Step through the solution, then try another position.' });
+    const next: Round = { ...r, failed: true, status: 'revealed', frame: 0, hint: '', message: 'Step through the solution, then try another position.' };
+    rememberRound(next); updateRound(next);
   }
   function skip() {
-    if (animationBusy.current) return;
+    if (animationBusy.current || !ready) return;
     const r = roundRef.current;
     if (r?.status === 'playing') finish(false, r);
+    if (!r?.temporaryReview) { const pending = getPuzzleBookmark().puzzle; if (pending) visited.current.add(pending.index); rememberPuzzle(null); }
+    void nextPuzzle(difficulty);
+  }
+  function advance() {
+    if (animationBusy.current || !ready) return;
+    if (!roundRef.current?.temporaryReview && getPuzzleBookmark().puzzle) rememberPuzzle(null);
     void nextPuzzle(difficulty);
   }
   function review(index: number) {
     if (animationBusy.current) return;
     const r = roundRef.current;
-    if (r?.status === 'playing') finish(false, r);
+    if (r?.puzzle.index === index && r.status === 'playing') { setTab('practice'); return; }
+    const pending = getPuzzleBookmark().puzzle;
+    if (pending?.index === index && pending.status === 'revealed') rememberPuzzle({ ...pending, status: 'playing', cursor: 1, frame: 0, hint: '' });
     setTab('practice'); void nextPuzzle(difficulty, index);
   }
   async function signOut() {
@@ -268,12 +291,12 @@ export default function ChessPractice() {
     <div className={styles.boardViewport}>
       <div id="puzzle-board" className={styles.boardFrame} data-animating={isAnimating}>
         {round && displayFen ? <AnimatedBoard key={round.puzzle.id} fen={displayFen} whiteBottom={whiteBottom} selected={selected} hint={round.hint} lastMove={round.status === 'playing' ? round.lastMove : frames[frame]?.move} canPlay={canPlay} playerColor={activeColor} duration={moveDuration} onSelect={selectSquare} onMove={(from, to) => { void attemptMove(from, to); }} /> : <div className={styles.boardPlaceholder} />}
-        {(loading || !ready) && !error && <div className={styles.boardLoading} role="status"><Image src={`${pieceRoot}/wN.svg`} width={48} height={48} alt="" /><span>{ready ? 'Finding your next puzzle…' : 'Loading your practice…'}</span></div>}
-        {error && <div className={styles.boardLoading} role="alert"><p>{error}</p><button className={styles.primary} onClick={() => manifest ? void nextPuzzle(difficulty) : void fetchManifest()}>Try again</button></div>}
+        {(loading || !ready) && !error && <div className={styles.boardLoading} role="status"><Image src={`${pieceRoot}/wN.svg`} width={48} height={48} alt="" /><span>{ready ? 'Loading your puzzle…' : 'Loading your practice…'}</span></div>}
+        {error && <div className={styles.boardLoading} role="alert"><p>{error}</p><button className={styles.primary} disabled={!ready} onClick={() => manifest ? void nextPuzzle(difficulty) : void fetchManifest()}>Try again</button>{manifest && <button className={styles.secondary} disabled={!ready} onClick={skip}>Skip puzzle</button>}</div>}
         {promotion && <div className={styles.promotion} role="dialog" aria-label="Choose promotion piece"><p>Promote your pawn</p><div>{['q', 'r', 'b', 'n'].map(piece => <button key={piece} aria-label={`Promote to ${pieceNames[piece]}`} onClick={() => { void attemptMove(promotion.from, promotion.to, piece); }}><Image alt={pieceNames[piece]} src={`${pieceRoot}/${activeColor}${piece.toUpperCase()}.svg`} width={60} height={60} /></button>)}</div><button className={styles.textButton} onClick={() => setPromotion(null)}>Cancel</button></div>}
       </div>
     </div>
-    <div className={styles.boardFooter}><span>{round ? `#${round.puzzle.id}` : 'Unlimited puzzles'}</span><div><button disabled={!round || !ready || loading} aria-label={puzzleSaved ? 'Remove puzzle from collection' : 'Save puzzle to collection'} aria-pressed={puzzleSaved} onClick={() => round && savePuzzle(round.puzzle.index, !puzzleSaved)}><BookmarkSimple size={15} weight={puzzleSaved ? 'fill' : 'regular'} /><span>{puzzleSaved ? 'Saved' : 'Save'}</span></button><button disabled={!round || loading || isAnimating} onClick={() => setFlipped(v => !v)} aria-label="Flip board"><ArrowsClockwise size={15} /><span>Flip</span></button></div></div>
+    <div className={styles.boardFooter}><span>{round ? `#${round.puzzle.id}` : 'Unlimited puzzles'}</span><div>{round?.temporaryReview ? <button disabled={!ready || loading || isAnimating} onClick={() => void nextPuzzle(difficulty)} aria-label="Resume unfinished puzzle"><ArrowCounterClockwise size={14} /><span>Resume</span></button> : round?.status === 'revealed' && <button disabled={!ready || loading || isAnimating} onClick={() => review(round.puzzle.index)} aria-label="Retry this puzzle"><ArrowCounterClockwise size={14} /><span>Retry</span></button>}<button disabled={!round || !ready || loading} aria-label={puzzleSaved ? 'Remove puzzle from collection' : 'Save puzzle to collection'} aria-pressed={puzzleSaved} onClick={() => round && savePuzzle(round.puzzle.index, !puzzleSaved)}><BookmarkSimple size={15} weight={puzzleSaved ? 'fill' : 'regular'} /><span>{puzzleSaved ? 'Saved' : 'Save'}</span></button><button disabled={!round || loading || isAnimating} onClick={() => setFlipped(v => !v)} aria-label="Flip board"><ArrowsClockwise size={15} /><span>Flip</span></button></div></div>
   </div></section>
   <aside className={styles.sidebar}>
     <section className={styles.challenge} data-result={round?.status} aria-label="Puzzle feedback">
@@ -286,7 +309,7 @@ export default function ChessPractice() {
         {completed && round ? <div className={styles.playback}><button aria-label={round.analysis ? 'Undo analysis move' : 'Previous solution move'} disabled={frame === 0 || isAnimating || loading} onClick={() => step(-1)}><CaretLeft size={19} /></button><span>{frame === 0 ? 'Starting position' : `${frame} / ${frames.length - 1} · ${frames[frame]?.san}`}</span><button aria-label={round.analysis ? 'Redo analysis move' : 'Next solution move'} disabled={frame >= frames.length - 1 || isAnimating || loading} onClick={() => step(1)}><CaretRight size={19} /></button></div> : <p className={styles.moveLine}>{round?.san.length ? round.san.join('  ') : 'Your move. Take your time.'}</p>}
       </div>
       <div className={`${styles.actions} ${completed ? styles.completedActions : ''}`}>
-        {completed ? <><button className={styles.secondary} disabled={loading || !ready || isAnimating} onClick={explore}>{round?.analysis ? <><ArrowCounterClockwise size={17} />Solution</> : <><Horse size={18} />Explore</>}</button><button className={styles.primary} disabled={loading || !ready || isAnimating} onClick={() => void nextPuzzle(difficulty)}>Next puzzle <ArrowRight size={19} /></button></> : <><button className={styles.secondary} disabled={!canPlay} onClick={hint}><Lightbulb size={18} />{round?.hint ? 'Show move' : 'Hint'}</button><button className={styles.secondary} disabled={!canPlay} onClick={reveal}><Eye size={18} />Solution</button><button className={styles.secondary} disabled={!canPlay} onClick={skip} aria-label="Skip puzzle"><SkipForward size={18} /><span>Skip</span></button></>}
+        {completed ? <><button className={styles.secondary} disabled={loading || !ready || isAnimating} onClick={explore}>{round?.analysis ? <><ArrowCounterClockwise size={17} />Solution</> : <><Horse size={18} />Explore</>}</button><button className={styles.primary} disabled={loading || !ready || isAnimating} onClick={advance}>{round?.temporaryReview ? 'Resume puzzle' : round?.status === 'revealed' ? 'Skip puzzle' : 'Next puzzle'} <ArrowRight size={19} /></button></> : <><button className={styles.secondary} disabled={!canPlay} onClick={hint}><Lightbulb size={18} />{round?.hint ? 'Show move' : 'Hint'}</button><button className={styles.secondary} disabled={!canPlay} onClick={reveal}><Eye size={18} />Solution</button><button className={styles.secondary} disabled={!canPlay} onClick={skip} aria-label="Skip puzzle"><SkipForward size={18} /><span>Skip</span></button></>}
       </div>
     </section>
     <div className={styles.desktopSummary}>
@@ -315,7 +338,7 @@ export default function ChessPractice() {
     {accountError && tab === 'practice' && <button className={styles.errorToast} role="alert" onClick={() => setAccountError('')}>{accountError} · Dismiss</button>}
     {settingsOpen && <PracticeDialog onClose={() => setSettingsOpen(false)}>
       <div className={styles.form}>
-        <label htmlFor="difficulty">Challenge level<select id="difficulty" value={difficulty} onChange={e => setDifficulty(e.target.value)}><option value="adaptive">Adaptive · matched to you</option><option value="gentle">Gentle · build confidence</option><option value="challenge">Stretch · think deeper</option></select><small>Applies to the next puzzle.</small></label>
+        <label htmlFor="difficulty">Challenge level<select id="difficulty" value={difficulty} onChange={e => setDifficulty(e.target.value)}><option value="adaptive">Adaptive · matched to you</option><option value="gentle">Gentle · build confidence</option><option value="challenge">Stretch · think deeper</option></select><small>Applies to the next puzzle. Your unfinished puzzle waits until you solve or skip it.</small></label>
         <label htmlFor="move-speed">Piece movement<select id="move-speed" value={moveDuration} onChange={e => setMoveDuration(Number(e.target.value))}><option value={SLOW_MOVE_MS}>Relaxed · slow and smooth</option><option value={300}>Standard</option><option value={0}>Instant</option></select><small>Your device’s reduced-motion preference takes priority.</small></label>
       </div>
       <div className={styles.sync}><span className={user ? styles.syncDot : styles.localDot} />{ready ? syncStatus : 'Loading your progress…'}{user && <button aria-label="Retry saving progress" onClick={() => void retrySync()}><ArrowsClockwise size={16} /></button>}</div>
