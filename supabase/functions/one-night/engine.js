@@ -26,6 +26,9 @@ function learn(room, seat, en, zh) { seat.knowledge.push({ id: randomUUID(), tex
 function makeSeat(name, actorId) { return { id: randomUUID(), name, actorId: actorId || null, photo: null, ready: false, originalRoleId: null, nightRoleId: null, knowledge: [] }; }
 function seatOf(room, actor) { return room.seats.find(s => s.id === room.members[actor]?.seatId && s.actorId === actor) || null; }
 function getSeat(room, id) { const seat = room.seats.find(s => s.id === id); if (!seat) fail('INVALID_TARGET', 'Choose a player in this room.'); return seat; }
+// Seat order is authoritative, as in publicView. Never trust persisted seat.number
+// from an earlier deal or lobby layout when generating private information.
+function seatNumber(room, id) { return room.seats.indexOf(getSeat(room, id)) + 1; }
 function host(room, actor) { if (!room.hostId || actor !== room.hostId) fail('HOST_ONLY', 'Only the room host can do that.'); }
 function checkPhase(room, command, kinds) { if (!kinds.includes(room.phase.kind)) fail('WRONG_PHASE', 'This action is not available now.'); const expected = command.expectedPhaseId || command.phaseId; if (expected && expected !== room.phase.id) fail('STALE_PHASE', 'The phase changed; refresh and try again.'); }
 function connected(room, s, now) { return Boolean(s.actorId && room.members[s.actorId] && (s.isBot || now - room.members[s.actorId].lastSeen < 35000)); }
@@ -69,7 +72,7 @@ function complete(room, seat) { (room.actions[room.phase.step] ||= {})[seat.id] 
 function makeCtx(room, seat, role) {
     const players = (includeSelf = true) => room.seats.filter(s => includeSelf || s.id !== seat?.id).map(s => s.id);
     const centers = () => Object.keys(room.cards).filter(id => id.startsWith('center:'));
-    const label = id => id.startsWith('center:') ? text(`Center ${Number(id.split(':')[1]) + 1}`, `中央牌 ${Number(id.split(':')[1]) + 1}`) : text(`#${getSeat(room, id).number} ${getSeat(room, id).name}`, `${getSeat(room, id).number} 号 ${getSeat(room, id).name}`);
+    const label = id => id.startsWith('center:') ? text(`Center ${Number(id.split(':')[1]) + 1}`, `中央牌 ${Number(id.split(':')[1]) + 1}`) : text(`#${seatNumber(room, id)} ${getSeat(room, id).name}`, `${seatNumber(room, id)} 号 ${getSeat(room, id).name}`);
     const record = (type, ids) => { room.actionLog.push({ seatId: seat.id, roleId: role, type, targets: [...ids] }); room.nightState.viewedOrMoved ||= []; if (!room.nightState.viewedOrMoved.includes(seat.id)) room.nightState.viewedOrMoved.push(seat.id); };
     const inspectCard = id => { if (!room.cards[id] || room.shields.includes(id)) fail('SHIELDED', 'That card cannot be viewed.'); const card = clone(room.cards[id]); record('view', [id]); learn(room, seat, `${label(id).en}: ${nameOf(card.roleId)}.`, `${label(id).zh}：${nameOf(card.roleId, 'zh')}。`); return card; };
     const swapCards = (a, b) => { if (!room.cards[a] || !room.cards[b] || a === b || room.shields.includes(a) || room.shields.includes(b)) fail('INVALID_TARGET', 'Choose two different unshielded cards.'); [room.cards[a], room.cards[b]] = [room.cards[b], room.cards[a]]; record('move', [a, b]); };
@@ -109,14 +112,14 @@ function finishActing(room, now) { room.phase.id = randomUUID(); room.phase.nigh
 function nextTurn(room, now) { room.nightIndex++; beginTurn(room, now); }
 function initializeAction(room, seat) {
     const role = nightActorRole(room, seat, room.phase.step); const data = currentData(room, seat, role); if (data.initialized) return; data.initialized = true;
-    const ctx = makeCtx(room, seat, role); const peers = ids => ids.filter(id => id !== seat.id).map(id => `#${getSeat(room, id).number}`).join(', ') || '—';
+    const ctx = makeCtx(room, seat, role); const peers = ids => ids.filter(id => id !== seat.id).map(id => `#${seatNumber(room, id)}`).join(', ') || '—';
     if (role === 'werewolf') { const wolves = room.seats.filter(s => WOLVES.has(s.nightRoleId) && s.duskMark !== 'fear' && s.copyMode !== 'copycatPassive').map(s => s.id); ctx.learn(`Original wolves: ${peers(wolves)}.`, `起始狼人：${peers(wolves)}。`); }
     if (['minion', 'renfield', 'mason', 'vampire'].includes(role)) { const ids = room.seats.filter(s => role === 'minion' ? WOLVES.has(s.nightRoleId) : role === 'mason' ? s.nightRoleId === 'mason' : VAMPIRES.has(s.nightRoleId)).map(s => s.id); ctx.learn(`${nameOf(role)} contacts: ${peers(ids)}.`, `${nameOf(role, 'zh')}确认对象：${peers(ids)}。`); if (role === 'renfield') { const infected = room.seats.filter(s => room.marks[s.id] === 'vampire').map(s => s.id); ctx.learn(`Vampire mark: ${peers(infected)}.`, `吸血鬼标记：${peers(infected)}。`); room.marks[seat.id] = 'bat'; } }
     if (role === 'lovers') ctx.learn(`Love marks at dusk: ${peers(room.seats.filter(s => s.duskMark === 'love').map(s => s.id))}.`, `黄昏时的恋人：${peers(room.seats.filter(s => s.duskMark === 'love').map(s => s.id))}。`);
     if (role === 'markReview') { seat.duskMark = room.marks[seat.id] || 'clarity'; ctx.inspectMark(seat.id); }
     if (role === 'priest') room.marks[seat.id] = 'clarity';
     expansion.initialize?.(ctx);
-    if (role === 'apprenticeAssassin') { data.assassins = originalActors(room, 'assassin').filter(id => getSeat(room, id).copyMode !== 'doppel'); for (const id of data.assassins) learn(room, getSeat(room, id), `Apprentice Assassin: #${seat.number}.`, `见习刺客：${seat.number} 号。`); if (data.assassins.length) ctx.learn(`Assassin: ${peers(data.assassins)}.`, `刺客：${peers(data.assassins)}。`); }
+    if (role === 'apprenticeAssassin') { data.assassins = originalActors(room, 'assassin').filter(id => getSeat(room, id).copyMode !== 'doppel'); for (const id of data.assassins) learn(room, getSeat(room, id), `Apprentice Assassin: #${seatNumber(room, seat.id)}.`, `见习刺客：${seatNumber(room, seat.id)} 号。`); if (data.assassins.length) ctx.learn(`Assassin: ${peers(data.assassins)}.`, `刺客：${peers(data.assassins)}。`); }
 }
 function descriptor(room, seat) {
     if (room.status !== 'playing' || room.phase.kind !== 'night' || room.phase.nightStage !== 'acting' || !room.nightActors?.includes(seat.id) || completed(room, seat)) return null;
@@ -145,7 +148,7 @@ function descriptor(room, seat) {
     if (role === 'vampire') {
         const ids = all.filter(id => !VAMPIRES.has(getSeat(room, id).nightRoleId));
         const votes = room.nightActors.map(id => ({ seatId: id, targetId: currentData(room, getSeat(room, id), role).target || null }));
-        const summary = votes.map(vote => vote.targetId ? `#${getSeat(room, vote.seatId).number} → #${getSeat(room, vote.targetId).number}` : `#${getSeat(room, vote.seatId).number} → …`).join('; ');
+        const summary = votes.map(vote => vote.targetId ? `#${seatNumber(room, vote.seatId)} → #${seatNumber(room, vote.targetId)}` : `#${seatNumber(room, vote.seatId)} → …`).join('; ');
         return { ...base(`Agree on one player to receive the Vampire mark. ${summary}`, `共同选定吸血鬼标记对象。${summary}`, ids, ids.length ? 1 : 0), votes };
     }
     if (role === 'count') { const ids = all.filter(id => !VAMPIRES.has(getSeat(room, id).nightRoleId) && room.marks[id] !== 'vampire'); return base('Give Fear to a non-vampire.', '给非吸血鬼玩家恐惧标记。', ids, ids.length ? 1 : 0); }

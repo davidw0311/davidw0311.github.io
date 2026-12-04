@@ -102,3 +102,10 @@ Revealer may target any unshielded player, including itself and possible wolves.
 Alpha Wolf now follows the requested three-center-card house rule: exchange an existing wolf card from center positions 1–3 with an eligible non-pack player. If no wolf remains in the center, acknowledge the turn without conversion. Dealing never creates a fourth center card. Older in-progress rounds retain their already-dealt cards, but Alpha Wolf only uses the original three center positions.
 
 Both games hide player online/offline labels, presence dimming, and connection hints in pending-player lists and host management. The device's own service-connection indicator remains for troubleshooting. Presence tracking still supports reconnects without exposing it in player UI. Final results show an expanded numbered recap and a persistent original-center-to-final comparison; starting snapshots unavailable in older rounds are labelled as such.
+
+
+### Seat-number consistency
+
+All private labels and contacts derive player numbers from the current ordered seat list, the same source used by the table, votes, result cards, and narration. Persisted `seat.number` values are not authoritative. This also applies to expansion contacts, Empath replies, and Rascal’s higher-number restriction. Center cards retain their separate one-based labels.
+
+The seat-number regression suite covers eight-player wolf/Dream Wolf information and new-device replacement, every preset after lobby reordering, and complete eight-player rounds containing each supported character. It compares actions, clues, recap, and results with deliberately stale number metadata against identical seeded games with valid metadata. Shared presentation tests cover both games at 8–24 seats (One Night up to 16). Dream Wolf still sleeps and receives no night-action request or teammate clue; awake wolves identify its original seat. These tests guard numbering consistency; they do not establish the cause of an individual reported room without its state or screenshot.

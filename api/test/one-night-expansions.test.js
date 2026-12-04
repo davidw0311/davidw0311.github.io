@@ -118,7 +118,7 @@ test('all center-inspection expansion roles can select Alpha Wolf extra center',
 });
 
 test('Rascal higher seat restriction cannot invent targets when too few remain', () => {
-  const ctx = fixture('rascal'); ctx.room.expansion.rascalVariant = 'higher'; ctx.seat.number = 100;
+  const ctx = fixture('rascal'); ctx.room.expansion.rascalVariant = 'higher'; ctx.room.seats.push(ctx.room.seats.shift());
   const before = structuredClone(ctx.room.cards); assert.equal(expansion.buildAction(ctx).min, 0);
   doAction(ctx); assert.deepEqual(ctx.room.cards, before);
 });

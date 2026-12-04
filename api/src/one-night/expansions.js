@@ -30,7 +30,7 @@ const neighbors = (ctx, id) => {
   if (index < 0 || list.length < 2) return [];
   return [...new Set([list[(index + list.length - 1) % list.length].id, list[(index + 1) % list.length].id])];
 };
-const seatNumber = (ctx, id) => seats(ctx).find((s) => s.id === id)?.number || seats(ctx).findIndex((s) => s.id === id) + 1;
+const seatNumber = (ctx, id) => seats(ctx).findIndex((s) => s.id === id) + 1;
 const listNumbers = (ctx, ids) => ids.length ? ids.map((id) => `#${seatNumber(ctx, id)}`).join(", ") : "—";
 const state = (ctx) => ctx.room.expansion || (ctx.room.expansion = {});
 const pick = (ctx, values) => values[ctx.randomInt ? ctx.randomInt(0, values.length) : 0];
@@ -163,7 +163,7 @@ function buildAction(ctx) {
     case "rascal": {
       let ids = others, n = 2;
       if (st.rascalVariant === "swapSelf") { n = 1; if ((ctx.room.shields || []).includes(ctx.seat.id)) return descriptor(ctx, "Your card is shielded. Confirm without exchanging it.", "你的身份牌受到保护，请确认，不进行交换。"); }
-      if (st.rascalVariant === "higher") ids = ids.filter((id) => seatNumber(ctx, id) > ctx.seat.number);
+      if (st.rascalVariant === "higher") ids = ids.filter((id) => seatNumber(ctx, id) > seatNumber(ctx, ctx.seat.id));
       if (["rotateLeft", "rotateRight"].includes(st.rascalVariant)) return descriptor(ctx, `You may move all other unshielded player cards one seat ${st.rascalVariant === "rotateLeft" ? "left" : "right"}. Your own card stays.`, `可将除你以外未受护盾保护的玩家身份牌全部向${st.rascalVariant === "rotateLeft" ? "左" : "右"}移动一位。你的牌不动。`, [], 0, 0, true);
       if (ids.length < n) return descriptor(ctx, "This round permits only higher-numbered targets, but there are too few. Confirm to take no action.", "本局只允许选择更大座位号，但合法目标不足。确认不执行行动。" );
       return descriptor(ctx, st.rascalVariant === "swapSelf" ? "You may exchange your own card with another player without viewing it." : "You may exchange two eligible players’ cards without viewing them.", st.rascalVariant === "swapSelf" ? "可将自己的牌与另一位玩家交换，不能查看。" : "可交换两位合法目标的身份牌，不能查看。", ids, n, n, true);
@@ -313,7 +313,7 @@ function perform(ctx, roleOrCommand, maybeCommand) {
       if (idsFor(ctx, ["empath"]).includes(ctx.seat.id)) return finish(ctx);
       if (!["yes", "no"].includes(command.choice)) fail(ctx, "Choose yes or no.");
       st.empathAnswers[ctx.seat.id] = command.choice;
-      idsFor(ctx, ["empath"]).forEach((id) => notify(ctx, id, `Empath response from #${ctx.seat.number}: ${command.choice}.`, `${ctx.seat.number}号玩家的共情回答：${command.choice === "yes" ? "是" : "否"}。`));
+      idsFor(ctx, ["empath"]).forEach((id) => notify(ctx, id, `Empath response from #${seatNumber(ctx, ctx.seat.id)}: ${command.choice}.`, `${seatNumber(ctx, ctx.seat.id)}号玩家的共情回答：${command.choice === "yes" ? "是" : "否"}。`));
       return finish(ctx);
     }
     case "temptress": ctx.swapCards("reserve:villain", one); return finish(ctx);
@@ -440,7 +440,7 @@ function initialize(ctx) {
       const yes = question === "evil"
         ? [...WOLVES, "vampire", "master", "count", ...ALIENS, ...VILLAINS].includes(other.originalRoleId)
         : (ctx.room.actionLog || []).some(a => a.seatId === other.id && a.type === (question === "viewed" ? "view" : "move"));
-      ctx.learn(`Empath response from #${other.number}: ${yes ? "yes" : "no"}.`, `${other.number}号玩家的共情回答：${yes ? "是" : "否"}。`);
+      ctx.learn(`Empath response from #${seatNumber(ctx, other.id)}: ${yes ? "yes" : "no"}.`, `${seatNumber(ctx, other.id)}号玩家的共情回答：${yes ? "是" : "否"}。`);
     }
   }
   if (data.expansionInitialized) return;

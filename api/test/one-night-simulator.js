@@ -28,8 +28,11 @@ function simulate(preset, seed, options = {}) {
   const snapshot = () => serialized(room);
   const rejectsUnchanged = (actor, c) => { const before = snapshot(); assert.throws(() => command(actor, c)); assert.equal(snapshot(), before, 'rejected command changed room'); };
   actors.slice(1).forEach((actor, i) => command(actor, { type: 'requestJoin', name: `Player ${i + 2}` }));
+  // Exercise a seating order unrelated to join order (including the host).
+  if (options.reorder) command(actors[0], { type: 'reorderSeats', seatIds: [...room.seats].reverse().map(s => s.id) });
   command(actors[0], { type: 'configure', roleDeck: preset.roles });
   command(actors[0], { type: 'start' });
+  if (options.staleNumbers) room.seats.forEach((seat, index) => { seat.number = count - index; });
   const cardIds = Object.values(room.cards).map(card => card.id).sort();
   const originalSeatOrder = room.seats.map(s => s.id).join(',');
   const assertPrivacy = () => {
@@ -72,6 +75,15 @@ function simulate(preset, seed, options = {}) {
     }
     for (const seat of room.seats) {
       const me=engine.publicView(room,seat.actorId,now).me;if(!me?.action)continue;
+      for (const target of me.action.targets) {
+        const index = room.seats.findIndex(s => s.id === target.id);
+        if (index >= 0) {
+          assert.equal(target.label.en, `#${index + 1} ${room.seats[index].name}`, `${room.phase.step} target label`);
+          assert.equal(target.label.zh, `${index + 1} 号 ${room.seats[index].name}`);
+        } else if (target.id.startsWith('center:')) {
+          assert.equal(target.label.en, `Center ${Number(target.id.split(':')[1]) + 1}`);
+        }
+      }
       assert.equal(me.nightAwake,true,'An on-screen action requires an open-eyes window');
       const step=room.phase.step,role=seat.nightRoleId;
       const expected=step==='markReview'||step==='lovers'&&seat.duskMark==='love'
@@ -118,7 +130,8 @@ function simulate(preset, seed, options = {}) {
   command(actors[0], { type: 'startVote', expectedPhaseId: room.phase.id });
   rejectsUnchanged(actors[0], { type: 'finishVote', expectedPhaseId: room.phase.id });
   const votePattern = seed % 4;
-  actors.forEach((actor, i) => {
+  actors.forEach(actor => {
+    const i = room.seats.findIndex(seat => seat.actorId === actor);
     rejectsUnchanged(actor, { type: 'vote', expectedPhaseId: room.phase.id, targetId: room.seats[i].id });
     let target = votePattern === 0 ? (i + 1) % count : votePattern === 1 ? i === 0 ? 1 : 0 : votePattern === 2 ? i < count / 2 ? 1 : 0 : Math.floor(random() * (count - 1));
     if (votePattern === 3 && target >= i) target++;

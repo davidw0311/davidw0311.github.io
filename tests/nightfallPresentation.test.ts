@@ -53,3 +53,17 @@ test("connection changes cannot alter either game's player table or waiting list
  const n={status:"playing",phase:{kind:"ready"},me:{seatId:"a"},seats:[{id:"a",number:1,name:"A",ready:false,occupied:true,connected:true},{id:"b",number:2,name:"B",ready:false,occupied:true,connected:false}]} as unknown as OneNight;
  const seats=oneNightTableSeats(n,"zh",id=>id),waiting=pendingDecisions(n);n.seats.forEach(s=>s.connected=!s.connected);assert.deepEqual(oneNightTableSeats(n,"zh",id=>id),seats);assert.deepEqual(pendingDecisions(n),waiting);assert.ok(waiting!.waiting.every(s=>!("connected" in s)));
 });
+
+
+test("both tables and filtered waiting lists keep full-table numbers for 8–24 players",()=>{
+ for(const count of [8,12,16,24]){
+  const c=classic();c.seats=Array.from({length:count},(_,i)=>({...c.seats[0],id:`seat-${count-i}`,name:`Person ${i}`,alive:i%2===0,ready:i%3===0}));c.phase.kind="ready";
+  const expected=c.seats.map((s,i)=>[s.id,i+1]);
+  for(const lang of ["en","zh"] as const)assert.deepEqual(classicTableSeats(c,lang,id=>id).map(s=>[s.id,s.number]),expected);
+  assert.deepEqual(pendingDecisions(c)?.waiting.map(s=>[s.id,s.number]),expected.filter((_,i)=>i%3!==0));
+  if(count>16)continue;
+  const n={...c,seats:c.seats.map((s,i)=>({...s,number:i+1}))} as unknown as OneNight;
+  for(const lang of ["en","zh"] as const)assert.deepEqual(oneNightTableSeats(n,lang,id=>id).map(s=>[s.id,s.number]),expected);
+  assert.deepEqual(pendingDecisions(n)?.waiting.map(s=>[s.id,s.number]),expected.filter((_,i)=>i%3!==0));
+ }
+});
